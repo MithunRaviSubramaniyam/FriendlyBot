@@ -16,7 +16,7 @@ import { MusicPlayerView } from './components/MusicPlayerView';
 import { SummariseView } from './components/SummariseView';
 import { EmailAssistantView } from './components/EmailAssistantView';
 import { GlobalGestureNavigation } from './components/GlobalGestureNavigation';
-import { Scan, Hand, Users, Sparkles, AlertCircle, CheckCircle, Bot, Mic, RotateCcw, Clock, Calendar as CalendarIcon, Activity, Music, LogOut, UserCheck, ShieldCheck, KeyRound, FileText, Mail } from 'lucide-react';
+import { Scan, Hand, Users, Sparkles, AlertCircle, CheckCircle, Bot, Mic, RotateCcw, Clock, Calendar as CalendarIcon, Activity, Music, LogOut, UserCheck, ShieldCheck, KeyRound, FileText, Mail, Cpu } from 'lucide-react';
 import { CredentialAuthForm } from './components/CredentialAuthForm';
 import { AccountCredentialsModal } from './components/AccountCredentialsModal';
 import { NewFaceDetectedModal } from './components/NewFaceDetectedModal';
@@ -76,9 +76,9 @@ export default function App() {
     setGlobalVoiceStatus('idle');
   }, []);
 
-  // Main Section Navigation Tab: 'home' | 'facial' | 'gesture' | 'voice_assistant' | 'summarise' | 'time_management' | 'calendar' | 'productivity' | 'music' | 'email_assistant'
+  // Main Section Navigation Tab: 'home' | 'facial' | 'gesture' | 'voice_assistant' | 'summarise' | 'time_management' | 'calendar' | 'productivity' | 'music' | 'email_assistant' | 'jarvis'
   // When the app starts without an active user session, Facial Recognition is the entry point
-  const [activeSection, setActiveSection] = useState<'home' | 'facial' | 'gesture' | 'voice_assistant' | 'summarise' | 'time_management' | 'calendar' | 'productivity' | 'music' | 'email_assistant'>(() => {
+  const [activeSection, setActiveSection] = useState<'home' | 'facial' | 'gesture' | 'voice_assistant' | 'summarise' | 'time_management' | 'calendar' | 'productivity' | 'music' | 'email_assistant' | 'jarvis'>(() => {
     const existing = userDataService.getCurrentUser();
     return existing ? 'home' : 'facial';
   });
@@ -204,14 +204,81 @@ export default function App() {
     }
   };
 
+  const jarvisLaunchInFlightRef = useRef<boolean>(false);
+  const lastJarvisLaunchAttemptRef = useRef<number>(0);
+  const [jarvisLaunchStatus, setJarvisLaunchStatus] = useState<{
+    state: 'idle' | 'launching' | 'launched' | 'already_running' | 'error';
+    message: string;
+  }>({ state: 'idle', message: '' });
+
+  const launchJarvisApp = useCallback(async () => {
+    if (jarvisLaunchInFlightRef.current) {
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastJarvisLaunchAttemptRef.current < 2500) {
+      return;
+    }
+
+    jarvisLaunchInFlightRef.current = true;
+    lastJarvisLaunchAttemptRef.current = now;
+    setJarvisLaunchStatus({
+      state: 'launching',
+      message: 'Launching J.A.R.V.I.S. in a separate window...',
+    });
+
+    try {
+      const response = await fetch('/api/jarvis/launch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok || data?.error) {
+        setJarvisLaunchStatus({
+          state: 'error',
+          message:
+            data?.error ||
+            'Unable to launch J.A.R.V.I.S. Please verify /Users/mithunravi/Downloads/jarvis/main.py exists.',
+        });
+        return;
+      }
+
+      if (data?.alreadyRunning) {
+        setJarvisLaunchStatus({
+          state: 'already_running',
+          message: data?.message || 'J.A.R.V.I.S. is already running in a separate window.',
+        });
+        return;
+      }
+
+      setJarvisLaunchStatus({
+        state: 'launched',
+        message: data?.message || 'J.A.R.V.I.S. launched in a separate new window.',
+      });
+      voiceService.speak('Launching Jarvis.');
+    } catch {
+      setJarvisLaunchStatus({
+        state: 'error',
+        message: 'Could not reach the local launcher service to start J.A.R.V.I.S.',
+      });
+    } finally {
+      jarvisLaunchInFlightRef.current = false;
+    }
+  }, []);
+
   // Navigation & Automatic Module Reload Handler
-  const handleSectionChange = (section: 'home' | 'facial' | 'gesture' | 'voice_assistant' | 'summarise' | 'time_management' | 'calendar' | 'productivity' | 'music' | 'email_assistant') => {
+  const handleSectionChange = (section: 'home' | 'facial' | 'gesture' | 'voice_assistant' | 'summarise' | 'time_management' | 'calendar' | 'productivity' | 'music' | 'email_assistant' | 'jarvis') => {
     // If not authenticated, restrict navigation exclusively to facial authentication
     if (!currentUser && section !== 'facial') {
       return;
     }
 
     if (activeSection === section) {
+      if (section === 'jarvis') {
+        launchJarvisApp();
+      }
       return;
     }
     // Reset camera & scanner state
@@ -252,6 +319,10 @@ export default function App() {
 
     setActiveSection(section);
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+
+    if (section === 'jarvis') {
+      launchJarvisApp();
+    }
   };
 
   const handleGoHome = () => {
@@ -1129,6 +1200,28 @@ export default function App() {
                   <span>→</span>
                 </div>
               </button>
+
+              {/* Card 8: JARVIS */}
+              <button
+                onClick={() => handleSectionChange('jarvis')}
+                className="group relative bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-sky-500/50 rounded-2xl p-6 text-left transition-all shadow-xl hover:shadow-2xl hover:shadow-sky-500/10 flex flex-col justify-between active:scale-[0.98] cursor-pointer"
+              >
+                <div>
+                  <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 mb-5 group-hover:scale-110 transition-transform">
+                    <Cpu className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-xl font-bold text-slate-100 mb-2 group-hover:text-sky-400 transition-colors">
+                    Jarvis
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                    Your personalised AI automation assistant to control your system, manage everyday tasks, and automate workflows effortlessly using intelligent voice commands.
+                  </p>
+                </div>
+                <div className="mt-6 flex items-center text-xs font-bold text-sky-400 gap-1.5 group-hover:translate-x-1 transition-transform">
+                  <span>Open Jarvis</span>
+                  <span>→</span>
+                </div>
+              </button>
             </div>
           </div>
         )}
@@ -1280,6 +1373,21 @@ export default function App() {
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>Email Assistant</span>
+                </button>
+
+                <button
+                  onClick={() => handleSectionChange('jarvis')}
+                  disabled={isScanning || (isCameraActive && isDetectMode)}
+                  className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    isScanning || (isCameraActive && isDetectMode)
+                      ? 'bg-slate-800/50 text-slate-600 border border-slate-800 cursor-not-allowed opacity-50'
+                      : activeSection === 'jarvis'
+                      ? 'bg-sky-600 text-white shadow-md'
+                      : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Cpu className="w-3.5 h-3.5" />
+                  <span>Jarvis</span>
                 </button>
               </div>
             )}
@@ -1529,6 +1637,37 @@ export default function App() {
               key={`email_assistant_${emailAssistantKey}`}
               onExit={handleGoHome}
             />
+          </div>
+        )}
+
+        {/* Section 9: Jarvis Launcher Status */}
+        {activeSection === 'jarvis' && (
+          <div className="animate-fade-in max-w-xl mx-auto py-12 px-4">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 text-center space-y-3 shadow-xl">
+              <div className="w-12 h-12 mx-auto rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
+                <Cpu className="w-6 h-6" />
+              </div>
+              <h2 className="text-lg font-bold text-slate-100">Jarvis</h2>
+              {jarvisLaunchStatus.state === 'error' ? (
+                <div className="space-y-3">
+                  <p className="text-xs sm:text-sm text-rose-400 flex items-center justify-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{jarvisLaunchStatus.message}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => launchJarvisApp()}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white transition-all cursor-pointer"
+                  >
+                    Retry Launch
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs sm:text-sm text-slate-400">
+                  {jarvisLaunchStatus.message || 'J.A.R.V.I.S. runs in a separate window.'}
+                </p>
+              )}
+            </div>
           </div>
         )}
       </main>

@@ -21,6 +21,7 @@ const AUTH_NAVIGATION_ORDER: string[] = [
   'productivity',
   'music',
   'email_assistant',
+  'jarvis',
 ];
 
 const PAGE_DISPLAY_NAMES: Record<string, string> = {
@@ -33,6 +34,7 @@ const PAGE_DISPLAY_NAMES: Record<string, string> = {
   productivity: 'Productivity',
   music: 'Music Player',
   email_assistant: 'Email Assistant',
+  jarvis: 'Jarvis',
 };
 
 export const GlobalGestureNavigation: React.FC<GlobalGestureNavigationProps> = ({
@@ -308,7 +310,7 @@ export const GlobalGestureNavigation: React.FC<GlobalGestureNavigationProps> = (
 
     // Handle 'home' section gracefully
     if (currentSec === 'home') {
-      const nextSection = direction === 'move_right' ? 'gesture' : 'email_assistant';
+      const nextSection = direction === 'move_right' ? 'gesture' : 'jarvis';
       onNavigateSection(nextSection);
       setToast({
         id: Date.now(),

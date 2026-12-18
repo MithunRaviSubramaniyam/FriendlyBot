@@ -1,10 +1,15 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
+import { execFile, spawn } from 'child_process';
+import { promisify } from 'util';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import mammoth from 'mammoth';
 import { createRequire } from 'module';
+
+const execFileAsync = promisify(execFile);
 
 const require = createRequire(import.meta.url);
 
@@ -957,6 +962,183 @@ app.post('/api/voice-assistant/transcribe', async (req, res) => {
     return res.json({ transcript });
   } catch (err: any) {
     return res.json({ transcript: '' });
+  }
+});
+
+// Local Python J.A.R.V.I.S. Launcher Endpoint
+const JARVIS_APP_DIR = '/Users/mithunravi/Downloads/jarvis';
+const JARVIS_ENTRY_FILE = 'main.py';
+const JARVIS_PYTHON = '/Users/mithunravi/Downloads/jarvis/.venv/bin/python';
+const JARVIS_LAUNCH_COOLDOWN_MS = 3000;
+
+let isLaunchingJarvis = false;
+let lastJarvisLaunchAt = 0;
+let jarvisChildPid: number | null = null;
+
+async function isJarvisAlreadyRunning(): Promise<boolean> {
+  if (jarvisChildPid !== null) {
+    try {
+      process.kill(jarvisChildPid, 0);
+      return true;
+    } catch {
+      jarvisChildPid = null;
+    }
+  }
+
+  try {
+    const { stdout } = await execFileAsync('pgrep', ['-f', JARVIS_ENTRY_FILE], { timeout: 2000 });
+    const pids = stdout
+      .split(/\s+/)
+      .map((s) => s.trim())
+      .filter((s) => /^\d+$/.test(s));
+
+    for (const pid of pids) {
+      try {
+        const { stdout: argsOut } = await execFileAsync('ps', ['-p', pid, '-o', 'args='], { timeout: 1500 });
+        if (!/python/i.test(argsOut)) continue;
+        if (argsOut.includes(JARVIS_APP_DIR)) return true;
+
+        try {
+          const { stdout: lsofOut } = await execFileAsync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], {
+            timeout: 1500,
+          });
+          if (lsofOut.includes(`n${JARVIS_APP_DIR}`)) {
+            return true;
+          }
+        } catch {
+          // Ignore lsof permission/exit errors
+        }
+      } catch {
+        // Process may have exited
+      }
+    }
+  } catch {
+    // No matching processes found
+  }
+
+  return false;
+}
+
+function spawnJarvisPython(): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(JARVIS_PYTHON, [JARVIS_ENTRY_FILE], {
+      cwd: JARVIS_APP_DIR,
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+    });
+
+    let settled = false;
+
+    child.once('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    child.once('spawn', () => {
+      if (!settled) {
+        settled = true;
+        child.unref();
+        resolve(child.pid);
+      }
+    });
+  });
+}
+
+app.post('/api/jarvis/launch', async (_req, res) => {
+  if (isLaunchingJarvis) {
+    return res.json({
+      launched: false,
+      alreadyRunning: true,
+      message: 'J.A.R.V.I.S. is already starting.',
+    });
+  }
+
+  const now = Date.now();
+  if (now - lastJarvisLaunchAt < JARVIS_LAUNCH_COOLDOWN_MS) {
+    return res.json({
+      launched: false,
+      alreadyRunning: true,
+      message: 'J.A.R.V.I.S. was just launched.',
+    });
+  }
+
+  isLaunchingJarvis = true;
+
+  try {
+    const entryPath = path.join(JARVIS_APP_DIR, JARVIS_ENTRY_FILE);
+    if (!fs.existsSync(JARVIS_APP_DIR) || !fs.existsSync(entryPath)) {
+      return res.status(404).json({
+        launched: false,
+        error: `J.A.R.V.I.S. application not found at ${entryPath}.`,
+      });
+    }
+
+    const alreadyRunning = await isJarvisAlreadyRunning();
+    if (alreadyRunning) {
+      if (process.platform === 'darwin') {
+        try {
+          await execFileAsync('osascript', ['-e', 'tell application "Terminal" to activate'], {
+            timeout: 3000,
+          });
+        } catch {
+          // Ignore focus errors
+        }
+      }
+      return res.json({
+        launched: false,
+        alreadyRunning: true,
+        message: 'J.A.R.V.I.S. is already running in a separate window.',
+      });
+    }
+
+    if (process.platform === 'darwin') {
+      try {
+        await execFileAsync(
+          'osascript',
+          [
+            '-e',
+            'tell application "Terminal"',
+            '-e',
+            `do script "cd ${JARVIS_APP_DIR} && ${JARVIS_PYTHON} ${JARVIS_ENTRY_FILE}"`,
+            '-e',
+            'activate',
+            '-e',
+            'end tell',
+          ],
+          { timeout: 8000 }
+        );
+        lastJarvisLaunchAt = Date.now();
+        return res.json({
+          launched: true,
+          alreadyRunning: false,
+          message: 'J.A.R.V.I.S. launched in a separate new window.',
+        });
+      } catch (appleErr: any) {
+        console.warn('Terminal launch notice, falling back to direct Python process:', appleErr?.message);
+      }
+    }
+
+    const pid = await spawnJarvisPython();
+
+    jarvisChildPid = pid ?? null;
+    lastJarvisLaunchAt = Date.now();
+
+    return res.json({
+      launched: true,
+      alreadyRunning: false,
+      message: 'J.A.R.V.I.S. launched in a separate new window.',
+    });
+  } catch (err: any) {
+    console.error('Error launching J.A.R.V.I.S.:', err);
+    return res.status(500).json({
+      launched: false,
+      error: 'Unable to start the local J.A.R.V.I.S. Python application. Please verify Python is installed and accessible.',
+    });
+  } finally {
+    isLaunchingJarvis = false;
   }
 });
 
